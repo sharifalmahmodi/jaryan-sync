@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Jaryan or the JARYAN scheduling algorithm, please cite it as below."
+title: "Jaryan: bandwidth-budgeted offline-first record sync and the JARYAN scheduling algorithm"
+authors:
+  - family-names: "AL-MAHMODI"
+    given-names: "Sharif Ahmed Mohammed Musaed"
+version: "0.1.0"
+date-released: "2026-12-20"
+license: MIT
+abstract: >-
+  Self-hosted, zero-dependency record-sync platform for clinics, schools
+  and NGOs on weak links, where each sync session has a hard byte budget.
+  JARYAN (Joint Allocation under Re-edit Yield, Age and Need), an original
+  scheduling algorithm by Sharif Ahmed Mohammed Musaed AL-MAHMODI, selects
+  which pending operations cross now using superseded-version compaction,
+  causal closure, staleness decay, an ML hot-record re-edit model and a
+  per-site fairness floor. On 7,322 real Arabic Wikipedia human edits it
+  delivered 685 vs 573 (greedy density) and 379 (FIFO) units of measured
+  value at a 25% byte budget, and 656 vs 441/151 at 10%.
+keywords: [offline-first, sync, JARYAN, bandwidth, arabic, scheduling]

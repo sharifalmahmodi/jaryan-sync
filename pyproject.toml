@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jaryan-sync"
+version = "0.1.0"
+description = "Bandwidth-budgeted offline-first record sync for clinics, schools and NGOs on weak links: JARYAN scheduling, Arabic-aware delta encoding, hot-record ML, self-hosted hub + RTL console, zero dependencies"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Sharif Ahmed Mohammed Musaed AL-MAHMODI" }]
+keywords = ["offline-first", "sync", "low-connectivity", "arabic", "dhis2",
+            "local-first", "bandwidth", "scheduling", "crdt", "delta-sync"]
+
+[project.scripts]
+jaryan = "jaryan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,193 @@
+{
+  "dataset": {
+    "source": "ar.wikipedia.org recent-changes API",
+    "window": [
+      "2026-12-16T05:30:17Z",
+      "2026-12-18T23:59:26Z"
+    ],
+    "edits_fetched": 40000,
+    "human_edits_used": 7322,
+    "bot_edits_excluded": 32678,
+    "titles": 3213,
+    "editors": 645
+  },
+  "hotness_model": {
+    "labelled_edits": 6296,
+    "train": 4407,
+    "test": 1889,
+    "reedit_rate_test": 0.5696,
+    "model_auc": 0.7146,
+    "model_ap": 0.7696,
+    "recency_heuristic_auc": 0.6587,
+    "burst_heuristic_auc": 0.6747,
+    "weights": {
+      "bias": -0.081,
+      "log_size": 0.801,
+      "size_change_ratio": 0.629,
+      "log_minutes_since_prev": -1.117,
+      "edits_last_day": 0.843,
+      "log_editor_edits": -0.445,
+      "is_bot": 0.0,
+      "is_minor": 0.046,
+      "hour_sin": -0.125,
+      "hour_cos": 0.133,
+      "is_new": -0.118
+    }
+  },
+  "scheduling_budget_25pct": {
+    "fifo": {
+      "delivered_value": 378.8,
+      "sent_ops": 773,
+      "sent_bytes": 2056238,
+      "wasted_bytes_share": 0.6251,
+      "value_per_kb": 0.184,
+      "still_pending": 854
+    },
+    "priority_first": {
+      "delivered_value": 378.8,
+      "sent_ops": 773,
+      "sent_bytes": 2056238,
+      "wasted_bytes_share": 0.6251,
+      "value_per_kb": 0.184,
+      "still_pending": 854
+    },
+    "greedy_density": {
+      "delivered_value": 573.2,
+      "sent_ops": 1281,
+      "sent_bytes": 2056318,
+      "wasted_bytes_share": 0.9354,
+      "value_per_kb": 0.279,
+      "still_pending": 346
+    },
+    "jaryan": {
+      "delivered_value": 685.2,
+      "sent_ops": 974,
+      "sent_bytes": 1747733,
+      "wasted_bytes_share": 0.4142,
+      "value_per_kb": 0.392,
+      "still_pending": 130
+    },
+    "jaryan_no_reedit": {
+      "delivered_value": 684.3,
+      "sent_ops": 974,
+      "sent_bytes": 1743860,
+      "wasted_bytes_share": 0.4397,
+      "value_per_kb": 0.392,
+      "still_pending": 130
+    },
+    "jaryan_no_staleness": {
+      "delivered_value": 685.2,
+      "sent_ops": 974,
+      "sent_bytes": 1745829,
+      "wasted_bytes_share": 0.4147,
+      "value_per_kb": 0.392,
+      "still_pending": 130
+    },
+    "jaryan_no_fairness": {
+      "delivered_value": 685.2,
+      "sent_ops": 974,
+      "sent_bytes": 1747733,
+      "wasted_bytes_share": 0.4142,
+      "value_per_kb": 0.392,
+      "still_pending": 130
+    },
+    "jaryan_no_closure": {
+      "delivered_value": 685.2,
+      "sent_ops": 974,
+      "sent_bytes": 1747733,
+      "wasted_bytes_share": 0.4142,
+      "value_per_kb": 0.392,
+      "still_pending": 130
+    },
+    "jaryan_no_compaction": {
+      "delivered_value": 677.1,
+      "sent_ops": 1535,
+      "sent_bytes": 2046703,
+      "wasted_bytes_share": 0.7658,
+      "value_per_kb": 0.331,
+      "still_pending": 92
+    }
+  },
+  "scheduling_budget_10pct": {
+    "fifo": {
+      "delivered_value": 150.7,
+      "sent_ops": 335,
+      "sent_bytes": 936872,
+      "wasted_bytes_share": 0.6264,
+      "value_per_kb": 0.161,
+      "still_pending": 1292
+    },
+    "priority_first": {
+      "delivered_value": 150.7,
+      "sent_ops": 335,
+      "sent_bytes": 936872,
+      "wasted_bytes_share": 0.6264,
+      "value_per_kb": 0.161,
+      "still_pending": 1292
+    },
+    "greedy_density": {
+      "delivered_value": 440.7,
+      "sent_ops": 872,
+      "sent_bytes": 937133,
+      "wasted_bytes_share": 0.9033,
+      "value_per_kb": 0.47,
+      "still_pending": 755
+    },
+    "jaryan": {
+      "delivered_value": 655.8,
+      "sent_ops": 918,
+      "sent_bytes": 763916,
+      "wasted_bytes_share": 0.4196,
+      "value_per_kb": 0.858,
+      "still_pending": 174
+    },
+    "jaryan_no_reedit": {
+      "delivered_value": 656.0,
+      "sent_ops": 922,
+      "sent_bytes": 778431,
+      "wasted_bytes_share": 0.4295,
+      "value_per_kb": 0.843,
+      "still_pending": 175
+    },
+    "jaryan_no_staleness": {
+      "delivered_value": 656.7,
+      "sent_ops": 917,
+      "sent_bytes": 764477,
+      "wasted_bytes_share": 0.4055,
+      "value_per_kb": 0.859,
+      "still_pending": 173
+    },
+    "jaryan_no_fairness": {
+      "delivered_value": 655.8,
+      "sent_ops": 918,
+      "sent_bytes": 763916,
+      "wasted_bytes_share": 0.4196,
+      "value_per_kb": 0.858,
+      "still_pending": 174
+    },
+    "jaryan_no_closure": {
+      "delivered_value": 655.8,
+      "sent_ops": 918,
+      "sent_bytes": 763916,
+      "wasted_bytes_share": 0.4196,
+      "value_per_kb": 0.858,
+      "still_pending": 174
+    },
+    "jaryan_no_compaction": {
+      "delivered_value": 612.9,
+      "sent_ops": 1352,
+      "sent_bytes": 928323,
+      "wasted_bytes_share": 0.732,
+      "value_per_kb": 0.66,
+      "still_pending": 275
+    }
+  },
+  "delta": {
+    "revision_pairs": 250,
+    "full_payload_bytes": 14384928,
+    "delta_bytes": 1181891,
+    "delta_saving_share": 0.9178,
+    "cosmetic_edits": 7,
+    "cosmetic_share": 0.028
+  }
+}

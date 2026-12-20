@@ -1,0 +1,13 @@
+# Self-host the Jaryan hub on a district-office machine or small VPS.
+# Data lives in one SQLite file on the volume: back up = copy the file.
+services:
+  hub:
+    build: .
+    command: ["jaryan", "serve", "--db", "/data/jaryan.db", "--port", "8790"]
+    ports:
+      - "8790:8790"
+    volumes:
+      - jaryan-data:/data
+    restart: unless-stopped
+volumes:
+  jaryan-data:

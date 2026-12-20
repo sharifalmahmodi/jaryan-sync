@@ -1,0 +1,19 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install (zero runtime dependencies)
+        run: pip install .
+      - name: Unit + integration tests
+        run: python -m unittest discover -s tests -v
+      - name: Field demo smoke test
+        run: jaryan demo --budget 6000

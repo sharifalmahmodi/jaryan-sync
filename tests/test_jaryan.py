@@ -1,0 +1,180 @@
+import itertools
+import json
+import random
+import sys
+import threading
+import unittest
+import urllib.request
+import os
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from jaryan.client import JaryanClient
+from jaryan.delta import apply_delta, encode_delta, is_cosmetic_edit
+from jaryan.hotness import auc, featurise, train_logistic
+from jaryan.model import Operation, materialise
+from jaryan.scheduler import PendingOp, exact_knapsack, jaryan_schedule
+from jaryan.server import plan_sync, serve
+from jaryan.store import Store
+
+
+class TestMerge(unittest.TestCase):
+    def test_convergence_any_order(self):
+        rng = random.Random(3)
+        ops = []
+        for site in ["a", "b", "c"]:
+            for seq in range(1, 21):
+                ops.append(Operation.new(
+                    f"rec-{seq % 5}", site, seq,
+                    {rng.choice(["x", "y", "z"]): rng.randint(0, 999)},
+                    deps={site: seq - 1}))
+        reference = {k: v.digest() for k, v in materialise(ops).items()}
+        for trial in range(30):
+            shuffled = ops[:]
+            rng.shuffle(shuffled)
+            shuffled += rng.sample(ops, 10)  # duplicates must not matter
+            got = {k: v.digest() for k, v in materialise(shuffled).items()}
+            self.assertEqual(reference, got)
+
+    def test_field_level_merge_keeps_both(self):
+        a = Operation.new("r", "clinic", 1, {"name": "أحمد"})
+        b = Operation.new("r", "school", 1, {"grade": 5})
+        state = materialise([a, b])["r"]
+        self.assertEqual(state.values(), {"name": "أحمد", "grade": 5})
+
+
+class TestDelta(unittest.TestCase):
+    def test_roundtrip_random(self):
+        rng = random.Random(1)
+        for _ in range(50):
+            old = bytes(rng.randrange(256) for _ in range(rng.randint(0, 5000)))
+            new = bytearray(old)
+            for _ in range(rng.randint(0, 20)):
+                if new:
+                    new[rng.randrange(len(new))] = rng.randrange(256)
+            new = bytes(new) + b"tail" * rng.randint(0, 5)
+            self.assertEqual(apply_delta(old, encode_delta(old, new)), new)
+
+    def test_identical_is_empty(self):
+        d = encode_delta(b"abc" * 500, b"abc" * 500)
+        self.assertEqual(d.instructions, [])
+
+    def test_arabic_cosmetic(self):
+        self.assertTrue(is_cosmetic_edit("المدرسةُ الكبيرة", "المدرسه الكبيره"))
+        self.assertTrue(is_cosmetic_edit("كتـــاب", "كتاب"))
+        self.assertFalse(is_cosmetic_edit("المدرسة", "المستشفى"))
+
+
+class TestScheduler(unittest.TestCase):
+    def _ops(self, n=200, seed=5):
+        rng = random.Random(seed)
+        return [PendingOp(op_id=f"op{i}", site_id=f"site{i % 4}",
+                          cost=rng.randint(100, 3000),
+                          priority=rng.randint(1, 10),
+                          age_seconds=rng.randint(0, 86400),
+                          reedit_prob=rng.random(),
+                          record_id=f"rec{i % 60}") for i in range(n)]
+
+    def test_budget_never_exceeded(self):
+        for budget in [0, 100, 5000, 50000, 10**7]:
+            s = jaryan_schedule(self._ops(), budget)
+            self.assertLessEqual(s.total_cost, budget)
+
+    def test_compaction_keeps_newest_only(self):
+        ops = [PendingOp("old", "s", 100, 5, age_seconds=9000, record_id="r"),
+               PendingOp("new", "s", 100, 5, age_seconds=10, record_id="r")]
+        s = jaryan_schedule(ops, 10000)
+        self.assertEqual(s.selected, ["new"])
+
+    def test_fairness_floor_protects_small_site(self):
+        ops = [PendingOp(f"big{i}", "hospital", 1000, 10, record_id=f"b{i}")
+               for i in range(50)]
+        ops += [PendingOp(f"small{i}", "clinic", 1000, 1, record_id=f"s{i}")
+                for i in range(5)]
+        s = jaryan_schedule(ops, 10000)
+        self.assertGreater(s.per_site_cost.get("clinic", 0), 0)
+
+    def test_near_exact_optimum_small(self):
+        rng = random.Random(9)
+        ops = [PendingOp(f"op{i}", "s", rng.randint(50, 400),
+                         rng.randint(1, 10), age_seconds=0, reedit_prob=0)
+               for i in range(18)]
+        budget = 1500
+        got = jaryan_schedule(ops, budget, use_fairness=False)
+        exact = exact_knapsack(ops, budget)
+        self.assertGreaterEqual(got.total_value, 0.9 * exact.total_value)
+
+    def test_closure_deps_selected_together(self):
+        ops = [PendingOp("parent", "s", 500, 1, record_id="a"),
+               PendingOp("child", "s", 500, 10, deps={"parent"}, record_id="b")]
+        s = jaryan_schedule(ops, 1000, use_fairness=False)
+        self.assertEqual(set(s.selected), {"parent", "child"})
+
+
+class TestHotness(unittest.TestCase):
+    def test_learns_signal(self):
+        rng = random.Random(2)
+        X, y = [], []
+        for _ in range(800):
+            burst = rng.randint(0, 20)
+            label = 1 if rng.random() < min(0.9, burst / 22) else 0
+            X.append(featurise(5000, 4800, rng.randint(1, 5000), burst,
+                               100, False, False, 12, False))
+            y.append(label)
+        model = train_logistic(X[:600], y[:600], epochs=150)
+        scores = [model.predict(x) for x in X[600:]]
+        self.assertGreater(auc(scores, y[600:]), 0.65)
+
+
+class TestStoreAndApi(unittest.TestCase):
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.admin = self.store.add_admin_token()
+        self.httpd = serve(self.store, "127.0.0.1", 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.hub = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self):
+        self.httpd.shutdown()
+
+    def test_auth_required(self):
+        with self.assertRaises(Exception):
+            urllib.request.urlopen(self.hub + "/metrics", timeout=5)
+
+    def test_end_to_end_budgeted_sync(self):
+        tok = self.store.add_site("clinic-1", "عيادة")
+        client = JaryanClient("clinic-1", self.hub, tok)
+        for i in range(40):
+            client.write(f"rec-{i % 10}", {"v": i, "note": "نص " * 20},
+                         priority=1 + i % 10)
+        result = client.sync(budget_bytes=3000)
+        self.assertLessEqual(result["push_bytes"], 3000)
+        self.assertGreater(result["still_pending"], 0)
+        result2 = client.sync(budget_bytes=10**7)
+        self.assertEqual(result2["still_pending"], 0)
+        self.assertEqual(self.store.metrics()["operations"], 40)
+
+    def test_plan_respects_budget_and_compacts(self):
+        tok = self.store.add_site("s1", "s1")
+        ops = [Operation.new("r1", "s1", i, {"v": i, "pad": "x" * 300})
+               for i in range(1, 11)]
+        self.store.apply_ops(ops)
+        plan = plan_sync(self.store, {}, budget_bytes=2000)
+        self.assertLessEqual(plan["sent_bytes"], 2000)
+        # compaction: only newest op of r1 is a candidate
+        self.assertLessEqual(len(plan["operations"]), 1)
+
+    def test_incremental_materialise_matches_replay(self):
+        ops = [Operation.new(f"r{i % 7}", "s1", i, {"v": i})
+               for i in range(1, 120)]
+        self.store.apply_ops(ops[:60])
+        self.store.apply_ops(ops[60:])
+        replay = materialise(ops)
+        for rid, state in replay.items():
+            self.assertEqual(self.store.get_record(rid)["digest"],
+                             state.digest())
+
+
+if __name__ == "__main__":
+    unittest.main()

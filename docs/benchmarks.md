@@ -1,0 +1,53 @@
+# Benchmarks — real data, rerunnable
+
+`scripts/fetch_data.py` + `scripts/benchmark.py` reproduce every number.
+Raw output: `evaluation.json` in the repo root.
+
+## Data
+Arabic Wikipedia recent-changes API, 2026-12-16 → 2026-12-18: 40,000 edits
+fetched, **32,678 bot edits excluded (disclosed)**, 7,322 human edits over
+3,213 titles by 645 editors. 250 consecutive revision-text pairs for the
+delta measurement. **Limit, stated plainly:** Wikipedia editing is a proxy
+for bursty human record-keeping, not clinic data. It validates scheduling
+and prediction mechanics; field value needs a pilot (see roadmap).
+
+## Hot-record model
+Label: same record edited again within 6h (51–57% base rate — humans edit
+in bursts). Temporal 70/30 split, 1,889 test edits.
+AUC **0.715**, AP 0.770; recency heuristic 0.659; burst-count heuristic
+0.675. Largest coefficients: edits-last-day (+0.84), log-size (+0.80),
+minutes-since-previous (−1.12) — interpretable and in the expected direction.
+
+## Scheduling simulation
+Sessions every 3h; budget = 25% or 10% of pending wire cost; unsent ops
+carry over. Ground-truth value from the data: still-current after 24h = 1,
+superseded = 0.05. Priority is uniform (the proxy has no clinical priority),
+which is why priority-first degenerates to FIFO here — disclosed, not hidden.
+
+| Strategy | Value @25% | Value @10% | Wasted @10% | Pending left @10% |
+|---|---:|---:|---:|---:|
+| FIFO | 378.8 | 150.7 | 62.6% | 1,292 |
+| Greedy density | 573.2 | 440.7 | 90.3% | 755 |
+| **JARYAN** | **685.2** | **655.8** | **42.0%** | 174 |
+| JARYAN − compaction | 677.1 | 612.9 | 73.2% | 275 |
+| JARYAN − re-edit term | 684.3 | 656.0 | — | 175 |
+| JARYAN − staleness | 685.2 | 656.7 | — | 173 |
+| JARYAN − fairness | 685.2 | 655.8 | — | 174 |
+| JARYAN − closure | 685.2 | 655.8 | — | 174 |
+
+Reading: compaction is the dominant component in this proxy; re-edit,
+staleness, fairness and closure are ≈neutral here (fairness/closure matter
+when sites are few and unequal / dependencies cross records — unit-tested,
+not proxy-proven). Greedy density delivers more ops but wastes 90% of bytes
+on superseded versions.
+
+## Delta encoding
+250 real Arabic revision pairs: full payload 14,384,928 B → delta
+1,181,891 B (**−91.8%**). Cosmetic-only edits: 7/250 (2.8%).
+
+## Load
+`jaryan loadtest --sites 50 --ops-per-site 1000` (64 KB budgets):
+50,000 queued ops in 10.7 s = **4,696 ops/s**, median sync 174 ms, p95 307 ms,
+single laptop core, stdlib HTTP + SQLite. Known scaling limit: plan
+computation is O(pending log pending) per session; a hub serving hundreds
+of sites should shard by district (documented in operations).

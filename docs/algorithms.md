@@ -64,7 +64,8 @@ which component earns its keep."
   field-aware blocking, an Arabic presentation-normalisation layer
   (tatweel, harakat, alef/ya/ta-marbuta variants) that flags cosmetic-only
   edits as deferrable, and a small-payload path. Before: full payload
-  14.38 MB on 250 real Arabic revision pairs. After: 1.18 MB (−91.8%);
+  14.38 MB on 250 real Arabic revision pairs. After: 1.18 MB (−91.8% before
+integrity digests, −91.6% with the 0.2.0 base/result SHA-256 binding);
   2.8% of edits cosmetic-only.
 - **Field-level LWW CRDT merge**: adapted with causal-depth stamps and a
   deterministic site tie-break; convergence property-tested under shuffle

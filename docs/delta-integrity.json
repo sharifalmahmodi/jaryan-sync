@@ -1,0 +1,17 @@
+{
+  "dataset": "250 real Arabic Wikipedia consecutive revision pairs",
+  "pairs": 250,
+  "correct_base_exact_roundtrip": 250,
+  "wrong_base_before_0_2_0": {
+    "silent_corrupt": 121,
+    "raised": 124,
+    "accidentally_right": 5
+  },
+  "wrong_base_after_0_2_0": {
+    "base_mismatch_raised": 250,
+    "silent_corrupt": 0
+  },
+  "mean_delta_wire_bytes_incl_digests": 4853,
+  "digest_overhead_bytes_per_delta": 128,
+  "note": "128 = two SHA-256 hex digests (base + result). Before behaviour reproduced by stripping digests from the same delta, which is exactly the pre-0.2.0 apply path."
+}

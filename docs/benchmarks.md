@@ -43,7 +43,16 @@ on superseded versions.
 
 ## Delta encoding
 250 real Arabic revision pairs: full payload 14,384,928 B → delta
-1,181,891 B (**−91.8%**). Cosmetic-only edits: 7/250 (2.8%).
+1,181,891 B before integrity digests; with the 0.2.0 base/result SHA-256
+binding (128 B/delta, mean delta wire 4,853 B) the saving is **−91.6%**.
+Cosmetic-only edits: 7/250 (2.8%).
+
+Wrong-base integrity (0.2.0, pre-registered): applying each pair's delta
+to the next pair's base silently corrupted **121/250 (48.4%)** records
+before the binding (124 raised on length, 5 accidentally right); after,
+**250/250 raise `DeltaBaseMismatch`**, correct-base round-trip exact
+250/250. Rerun: `scripts/delta_integrity_benchmark.py`;
+data: `docs/delta-integrity.json`.
 
 ## Load
 `jaryan loadtest --sites 50 --ops-per-site 1000` (64 KB budgets):

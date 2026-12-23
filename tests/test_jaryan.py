@@ -10,7 +10,8 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from jaryan.client import JaryanClient
-from jaryan.delta import apply_delta, encode_delta, is_cosmetic_edit
+from jaryan.delta import (DeltaBaseMismatch, DeltaCorrupt, apply_delta,
+                          encode_delta, is_cosmetic_edit)
 from jaryan.hotness import auc, featurise, train_logistic
 from jaryan.model import Operation, materialise
 from jaryan.scheduler import PendingOp, exact_knapsack, jaryan_schedule
@@ -58,6 +59,25 @@ class TestDelta(unittest.TestCase):
     def test_identical_is_empty(self):
         d = encode_delta(b"abc" * 500, b"abc" * 500)
         self.assertEqual(d.instructions, [])
+
+    def test_wrong_base_raises_not_corrupts(self):
+        old = b"clinic record " * 200
+        new = old[:1000] + b"CHANGED" + old[1007:]
+        d = encode_delta(old, new)
+        self.assertEqual(apply_delta(old, d), new)
+        with self.assertRaises(DeltaBaseMismatch):
+            apply_delta(b"stale diverged copy " * 200, d)
+        with self.assertRaises(DeltaBaseMismatch):
+            apply_delta(old[:-1] + b"X", d)
+
+    def test_tampered_literal_raises(self):
+        old = b"a" * 3000
+        new = b"a" * 1500 + b"dose 5mg" + b"a" * 1492
+        d = encode_delta(old, new)
+        d.instructions = [(k, (b"dose 50mg" if k == "lit" else v))
+                          for k, v in d.instructions]
+        with self.assertRaises(DeltaCorrupt):
+            apply_delta(old, d)
 
     def test_arabic_cosmetic(self):
         self.assertTrue(is_cosmetic_edit("المدرسةُ الكبيرة", "المدرسه الكبيره"))

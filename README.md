@@ -31,8 +31,15 @@ Delivered value is measured from the data itself: an edit still current
 - Hot-record model (will this record be edited again within 6h?):
   **AUC 0.715**, vs 0.659 recency heuristic, 0.675 burst heuristic.
 - Arabic-aware delta encoding on 250 real consecutive revision texts:
-  **91.8% fewer bytes** than full payload; 2.8% of edits are cosmetic-only
-  (tatweel/diacritics/alef variants) and deferrable.
+  **91.6% fewer bytes** than full payload (including integrity digests);
+  2.8% of edits are cosmetic-only (tatweel/diacritics/alef variants) and
+  deferrable.
+- Delta integrity (0.2.0): every delta is bound to its exact base and
+  result by SHA-256. Applying a delta to a stale/diverged replica copy
+  raised `DeltaBaseMismatch` in **250/250** wrong-base trials on the same
+  250 real pairs; before this binding **121/250 (48.4%) silently produced
+  a corrupted record** of the right length. Overhead 128 B/delta
+  (`docs/delta-integrity.json`, rerunnable script).
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 
@@ -100,6 +107,7 @@ result = client.sync(budget_bytes=64_000)   # the link we actually have
 ![Field demo: budgeted sync](docs/screenshots/demo.png)
 ![Load test: 50 sites](docs/screenshots/loadtest.png)
 ![Benchmark results](docs/screenshots/benchmark.png)
+![Delta integrity benchmark output](docs/screenshots/04-delta-integrity.png)
 
 ## Algorithm provenance
 

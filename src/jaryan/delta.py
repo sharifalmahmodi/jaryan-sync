@@ -17,7 +17,12 @@ deployments, measured before/after in ``docs/benchmarks.md``:
    detects edits that change only presentation.  Such edits are flagged
    ``cosmetic`` and can be deferred behind substantive changes by the
    scheduler instead of consuming scarce bytes immediately.
-3. **Small-payload path** - records under one block skip block indexing and
+3. **Base/result integrity binding** (0.2.0) - every delta carries SHA-256
+   digests of its exact base and result; applying it to a stale or diverged
+   replica copy raises ``DeltaBaseMismatch`` instead of silently corrupting
+   the record (measured: 121/250 wrong-base applications corrupted silently (48.4%)
+   before this binding; see ``docs/delta-integrity.json``).
+4. **Small-payload path** - records under one block skip block indexing and
    use a literal-or-nothing decision, avoiding metadata overhead that would
    exceed the saving on the tiny records clinics actually send.
 """
@@ -47,32 +52,59 @@ def _strong(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()[:16]
 
 
+class DeltaBaseMismatch(Exception):
+    """The delta was encoded against a different base payload.
+
+    Raised instead of silently producing a corrupted record when a replica
+    applies a delta to a stale or diverged copy — the normal hazard of
+    offline-first sync.  The caller should re-request a full payload or a
+    delta against its actual base.
+    """
+
+
+class DeltaCorrupt(Exception):
+    """The reconstructed payload does not match the encoded result digest."""
+
+
 @dataclass
 class Delta:
     instructions: List[tuple]      # ("copy", block_index) | ("lit", bytes)
     block_size: int = BLOCK
     base_len: int = 0
     new_len: int = 0
+    # SHA-256 hex digests (64 chars each) binding the delta to its exact
+    # base and result.  Empty only for legacy deltas built by hand before
+    # 0.2.0; those apply unverified, as before.
+    base_sha256: str = ""
+    result_sha256: str = ""
 
     @property
     def wire_bytes(self) -> int:
-        # 5-byte header per instruction + literal payload; compressed size is
-        # what actually crosses the link, reported separately.
-        n = 16
+        # 5-byte header per instruction + literal payload + digests;
+        # compressed size is what actually crosses the link, reported
+        # separately.
+        n = 16 + len(self.base_sha256) + len(self.result_sha256)
         for kind, payload in self.instructions:
             n += 5 + (len(payload) if kind == "lit" else 0)
         return n
 
     def compressed_bytes(self) -> int:
         raw = b"".join(p if k == "lit" else b"" for k, p in self.instructions)
-        return len(zlib.compress(raw, 9)) + 5 * len(self.instructions) + 16
+        return (len(zlib.compress(raw, 9)) + 5 * len(self.instructions) + 16
+                + len(self.base_sha256) + len(self.result_sha256))
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def encode_delta(old: bytes, new: bytes, block_size: int = BLOCK) -> Delta:
+    base_sha, result_sha = _digest(old), _digest(new)
     if old == new:
-        return Delta([], block_size, len(old), len(new))
+        return Delta([], block_size, len(old), len(new), base_sha, result_sha)
     if len(old) < block_size or len(new) < block_size:
-        return Delta([("lit", new)], block_size, len(old), len(new))
+        return Delta([("lit", new)], block_size, len(old), len(new),
+                     base_sha, result_sha)
     index: Dict[Tuple[int, bytes], int] = {}
     for i in range(0, len(old) - block_size + 1, block_size):
         blk = old[i:i + block_size]
@@ -98,10 +130,15 @@ def encode_delta(old: bytes, new: bytes, block_size: int = BLOCK) -> Delta:
             pos += 1
     if literal:
         instructions.append(("lit", bytes(literal)))
-    return Delta(instructions, block_size, len(old), len(new))
+    return Delta(instructions, block_size, len(old), len(new),
+                 base_sha, result_sha)
 
 
 def apply_delta(old: bytes, delta: Delta) -> bytes:
+    if delta.base_sha256 and _digest(old) != delta.base_sha256:
+        raise DeltaBaseMismatch(
+            "delta base digest does not match the supplied base payload; "
+            "re-request a delta against the actual base or a full payload")
     out = bytearray()
     bs = delta.block_size
     for kind, payload in delta.instructions:
@@ -110,7 +147,10 @@ def apply_delta(old: bytes, delta: Delta) -> bytes:
         else:
             out += payload
     result = bytes(out)
-    assert len(result) == delta.new_len, "delta length mismatch"
+    if len(result) != delta.new_len:
+        raise DeltaCorrupt("delta length mismatch")
+    if delta.result_sha256 and _digest(result) != delta.result_sha256:
+        raise DeltaCorrupt("reconstructed payload digest mismatch")
     return result
 
 

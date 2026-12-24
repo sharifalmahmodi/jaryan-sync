@@ -33,11 +33,22 @@ class JaryanClient:
         row = self.db.execute("SELECT v FROM meta WHERE k='clock'").fetchone()
         if row:
             self.clock = VectorClock.from_dict(json.loads(row[0]))
+        # Seen exceptions: pulled ops above contiguous clock coverage,
+        # op_id -> [site_id, seq]. Reported to the hub so they are not
+        # re-sent while a deferred op below them is still outstanding.
+        self.seen = {}
+        row = self.db.execute(
+            "SELECT v FROM meta WHERE k='seen_op_ids'").fetchone()
+        if row:
+            self.seen = json.loads(row[0])
         self.db.commit()
 
     def _save_clock(self):
         self.db.execute("INSERT OR REPLACE INTO meta VALUES('clock',?)",
                         (json.dumps(self.clock.to_dict()),))
+        self.db.execute(
+            "INSERT OR REPLACE INTO meta VALUES('seen_op_ids',?)",
+            (json.dumps(self.seen),))
         self.db.commit()
 
     def write(self, record_id: str, fields: Dict[str, Any],
@@ -90,13 +101,26 @@ class JaryanClient:
         # Pull: hub runs JARYAN against the same budget for the return leg.
         plan = self._call("POST", "/sync/plan",
                           {"clock": self.clock.to_dict(),
-                           "budget_bytes": budget_bytes})
-        for raw in plan["operations"]:
-            op = Operation.from_dict(raw)
-            self.clock.merge(VectorClock({op.site_id: op.seq}))
+                           "budget_bytes": budget_bytes,
+                           "seen_op_ids": sorted(self.seen)})
+        if "covered_clock" in plan:
+            # Merge only contiguous coverage (0.3.0). Merging every
+            # pulled seq would claim deferred ops below them as seen
+            # and lose them permanently; pulled ops above coverage are
+            # kept as seen exceptions instead.
+            self.clock.merge(VectorClock(plan["covered_clock"]))
+            for raw in plan["operations"]:
+                self.seen[raw["op_id"]] = [raw["site_id"], raw["seq"]]
+            self.seen = {oid: ss for oid, ss in self.seen.items()
+                         if ss[1] > self.clock.entries.get(ss[0], 0)}
+        else:  # pre-0.3.0 hub: legacy merge, documented lossy
+            for raw in plan["operations"]:
+                op = Operation.from_dict(raw)
+                self.clock.merge(VectorClock({op.site_id: op.seq}))
         self._save_clock()
         return {"pushed": pushed, "push_bytes": spent,
                 "pulled_ops": len(plan["operations"]),
                 "pull_bytes": plan["sent_bytes"],
                 "deferred_by_hub": plan["deferred_count"],
+                "covered_clock": plan.get("covered_clock"),
                 "still_pending": self.pending()}

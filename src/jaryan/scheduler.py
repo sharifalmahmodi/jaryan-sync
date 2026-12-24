@@ -69,6 +69,7 @@ class PendingOp:
     reedit_prob: float = 0.0  # predicted P(record edited again soon)
     deps: Set[str] = field(default_factory=set)
     record_id: Optional[str] = None  # enables superseded-version compaction
+    stamp: Optional[tuple] = None    # causal stamp; compaction survivor key
 
 
 @dataclass
@@ -124,7 +125,15 @@ def jaryan_schedule(ops: Sequence[PendingOp], budget: int,
             if o.record_id is None:
                 continue
             cur = newest.get(o.record_id)
-            if cur is None or o.age_seconds < cur.age_seconds:
+            if cur is None:
+                newest[o.record_id] = o
+            elif o.stamp is not None and cur.stamp is not None:
+                # Causal stamp, not wall-clock age: the survivor must be
+                # the op whose stamp wins field-level LWW, or merged
+                # fields would be applied under a losing stamp (0.3.0).
+                if o.stamp > cur.stamp:
+                    newest[o.record_id] = o
+            elif o.age_seconds < cur.age_seconds:
                 newest[o.record_id] = o
         keep = {id(o) for o in newest.values()}
         ops = [o for o in ops if o.record_id is None or id(o) in keep]

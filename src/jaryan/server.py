@@ -26,16 +26,56 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import urlparse, parse_qs
 
-from .model import Operation
+from .model import Operation, RecordState
 from .scheduler import PendingOp, jaryan_schedule
 from .store import Store
 
 
 def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
-              reedit_probs: Optional[dict] = None) -> dict:
-    pending = store.ops_since(peer_clock)
+              reedit_probs: Optional[dict] = None,
+              seen_op_ids: Optional[list] = None) -> dict:
+    """Budgeted pull plan with contiguous clock coverage (0.3.0).
+
+    Selection under a byte budget is non-contiguous, so a peer must never
+    merge pulled seqs straight into its vector clock: ops_since treats
+    clock entry N as "seen everything <= N", and deferred ops below a
+    selected seq would never be offered again (measured: 6,239 of 7,322
+    ops unreachable on the arwiki replay, docs/clock-coverage.json).
+    Instead the hub returns ``covered_clock`` — per site, the highest seq
+    such that every op up to it is selected now, compacted into a
+    selected survivor, already seen by the peer (``seen_op_ids``
+    exceptions above the coverage line), or already under the peer
+    clock. The peer merges only covered_clock and reports pulled ops
+    above it as seen exceptions next session, so nothing is lost and
+    nothing above a gap is re-sent.
+
+    Compaction survivors carry the field-level LWW merge of every
+    pending op of their record (the scheduler's stated proviso, which
+    plan_sync previously did not honour), charged at merged wire cost.
+    """
+    seen = set(seen_op_ids or [])
+    pending = [op for op in store.ops_since(peer_clock)
+               if op.op_id not in seen]
     now = time.time()
     by_id = {op.op_id: op for op in pending}
+    # Field-merged compaction survivor per record (max causal stamp).
+    groups = {}
+    for op in pending:
+        groups.setdefault(op.record_id, []).append(op)
+    merged, compacted_of = {}, {}
+    for record_id, group in groups.items():
+        if len(group) == 1:
+            continue
+        ordered = sorted(group, key=RecordState._stamp)
+        survivor = ordered[-1]
+        fields = {}
+        for op in ordered:  # LWW: later stamp overwrites
+            fields.update(op.fields)
+        clone = Operation.from_dict(survivor.to_dict())
+        clone.fields = fields
+        clone.deleted = any(op.deleted for op in group)
+        merged[survivor.op_id] = clone
+        compacted_of[survivor.op_id] = [op.op_id for op in ordered[:-1]]
     # causal deps among pending ops: previous op of same site+record chain
     last_for_record = {}
     deps = {}
@@ -44,14 +84,32 @@ def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
         deps[op.op_id] = {prev} if prev else set()
         last_for_record[op.record_id] = op.op_id
     items = [PendingOp(op_id=op.op_id, site_id=op.site_id,
-                       cost=op.wire_bytes, priority=op.priority,
+                       cost=(merged[op.op_id].wire_bytes
+                             if op.op_id in merged else op.wire_bytes),
+                       priority=op.priority,
                        age_seconds=max(0.0, now - op.created_at),
                        reedit_prob=(reedit_probs or {}).get(op.record_id, 0.0),
                        deps=deps[op.op_id],
-                       record_id=op.record_id) for op in pending]
+                       record_id=op.record_id,
+                       stamp=RecordState._stamp(op)) for op in pending]
     sched = jaryan_schedule(items, budget_bytes)
-    selected = [by_id[i].to_dict() for i in sched.selected]
-    deferred = [i for i in by_id if i not in set(sched.selected)]
+    selected_ids = set(sched.selected)
+    compacted_ids = [oid for sid in sched.selected
+                     for oid in compacted_of.get(sid, [])]
+    selected = [(merged[i] if i in merged else by_id[i]).to_dict()
+                for i in sched.selected]
+    deferred = [i for i in by_id
+                if i not in selected_ids and i not in set(compacted_ids)]
+    # Contiguous coverage per site over the hub's whole op log.
+    covered_ids = selected_ids | set(compacted_ids) | seen
+    seq_index = store.seq_index()
+    covered_clock = {}
+    for site in set(seq_index) | set(peer_clock):
+        n = int(peer_clock.get(site, 0))
+        index = seq_index.get(site, {})
+        while (n + 1) in index and index[n + 1] in covered_ids:
+            n += 1
+        covered_clock[site] = n
     return {
         "budget_bytes": budget_bytes,
         "sent_bytes": sched.total_cost,
@@ -60,6 +118,8 @@ def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
         "operations": selected,
         "deferred_op_ids": deferred,
         "deferred_count": len(deferred),
+        "compacted_op_ids": compacted_ids,
+        "covered_clock": covered_clock,
     }
 
 
@@ -190,7 +250,8 @@ def make_handler(store: Store):
                     return
                 b = self._body()
                 plan = plan_sync(store, b.get("clock", {}),
-                                 int(b["budget_bytes"]), b.get("reedit_probs"))
+                                 int(b["budget_bytes"]), b.get("reedit_probs"),
+                                 seen_op_ids=b.get("seen_op_ids"))
                 store.log_session(who["site_id"], plan["budget_bytes"],
                                   plan["sent_bytes"], len(plan["operations"]),
                                   plan["deferred_count"], plan["value_delivered"])

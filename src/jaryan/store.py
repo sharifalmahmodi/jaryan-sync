@@ -164,6 +164,16 @@ class Store:
                     (limit,)).fetchall()
         return [Operation.from_dict(json.loads(r[0])) for r in rows]
 
+    def seq_index(self) -> Dict[str, Dict[int, str]]:
+        """site_id -> {seq: op_id} over the whole log (coverage checks)."""
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT site_id, seq, op_id FROM ops").fetchall()
+        index: Dict[str, Dict[int, str]] = {}
+        for site_id, seq, op_id in rows:
+            index.setdefault(site_id, {})[seq] = op_id
+        return index
+
     def clock(self) -> Dict[str, int]:
         with self._lock:
             rows = self.db.execute(

@@ -60,3 +60,19 @@ data: `docs/delta-integrity.json`.
 single laptop core, stdlib HTTP + SQLite. Known scaling limit: plan
 computation is O(pending log pending) per session; a hub serving hundreds
 of sites should shard by district (documented in operations).
+
+## Clock coverage (0.3.0, pre-registered)
+Budgeted pull selection is non-contiguous; the 0.2.0 client merged every
+pulled seq into its vector clock, and `ops_since` treats clock entry N as
+"seen everything <= N", so deferred ops below a selected seq were never
+offered again. Compaction also dropped intermediate ops without merging
+their fields into the survivor. Replay of the 7,322 human arwiki edits as
+hub ops (site = editor, record = title; synthetic rotating field
+assignment f{revid % 4}, disclosed) at 30 KB/session plus a final
+unlimited session: legacy protocol 6,239/7,322 ops unreachable,
+2,641/3,213 records differing from hub materialisation; fixed protocol
+(contiguous `covered_clock`, `seen_op_ids` exceptions, field-merged
+compaction survivor) 0 unreachable, 0 differing, 0 duplicate bytes,
+46 sessions vs legacy 10 (legacy stopped early because it had silently
+lost the rest). Rerun: `scripts/clock_coverage_benchmark.py`;
+data: `docs/clock-coverage.json`.

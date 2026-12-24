@@ -1,0 +1,26 @@
+{
+  "workload": "7,322 human arwiki edits replayed as hub ops (site=editor, record=title); synthetic rotating field assignment f{revid%4}, disclosed",
+  "budget_bytes_per_session": 30000,
+  "legacy_0_2_0": {
+    "sessions": 10,
+    "sent_bytes": 235546,
+    "duplicate_bytes": 0,
+    "duplicate_share": 0.0,
+    "ops_total": 7322,
+    "ops_accounted": 1083,
+    "ops_unreachable": 6239,
+    "records_total": 3213,
+    "records_differing_from_hub": 2641
+  },
+  "fixed_0_3_0": {
+    "sessions": 46,
+    "sent_bytes": 1350735,
+    "duplicate_bytes": 0,
+    "duplicate_share": 0.0,
+    "ops_total": 7322,
+    "ops_accounted": 7322,
+    "ops_unreachable": 0,
+    "records_total": 3213,
+    "records_differing_from_hub": 0
+  }
+}

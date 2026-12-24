@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jaryan-sync"
-version = "0.2.0"
+version = "0.3.0"
 description = "Bandwidth-budgeted offline-first record sync for clinics, schools and NGOs on weak links: JARYAN scheduling, Arabic-aware delta encoding, hot-record ML, self-hosted hub + RTL console, zero dependencies"
 readme = "README.md"
 license = { text = "MIT" }

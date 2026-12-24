@@ -40,6 +40,14 @@ Delivered value is measured from the data itself: an edit still current
   250 real pairs; before this binding **121/250 (48.4%) silently produced
   a corrupted record** of the right length. Overhead 128 B/delta
   (`docs/delta-integrity.json`, rerunnable script).
+- Clock coverage (0.3.0): budgeted selection is non-contiguous, so the
+  hub returns a contiguous `covered_clock` and the client merges only
+  that (pulled ops above coverage are `seen_op_ids` exceptions);
+  compaction survivors carry the field-level merge of their record's
+  pending ops. On the same 7,322-edit replay at 30 KB/session the old
+  protocol left **6,239 ops unreachable** and **2,641/3,213 records**
+  differing from the hub; the fixed protocol leaves **0 / 0** with zero
+  duplicate bytes (`docs/clock-coverage.json`).
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 
@@ -108,6 +116,7 @@ result = client.sync(budget_bytes=64_000)   # the link we actually have
 ![Load test: 50 sites](docs/screenshots/loadtest.png)
 ![Benchmark results](docs/screenshots/benchmark.png)
 ![Delta integrity benchmark output](docs/screenshots/04-delta-integrity.png)
+![Clock coverage benchmark output](docs/screenshots/05-clock-coverage.png)
 
 ## Algorithm provenance
 

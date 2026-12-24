@@ -185,6 +185,64 @@ class TestStoreAndApi(unittest.TestCase):
         # compaction: only newest op of r1 is a candidate
         self.assertLessEqual(len(plan["operations"]), 1)
 
+    def test_compaction_survivor_carries_merged_fields(self):
+        # 0.3.0: fields set only by intermediate ops must cross inside
+        # the compaction survivor, not vanish with the intermediates.
+        ops = [Operation.new("r1", "s1", 1, {"name": "أحمد"}),
+               Operation.new("r1", "s1", 2, {"vaccine": "BCG"}),
+               Operation.new("r1", "s1", 3, {"dose": 2})]
+        self.store.apply_ops(ops)
+        plan = plan_sync(self.store, {}, budget_bytes=10 ** 6)
+        self.assertEqual(len(plan["operations"]), 1)
+        self.assertEqual(plan["operations"][0]["fields"],
+                         {"name": "أحمد", "vaccine": "BCG", "dose": 2})
+        self.assertEqual(sorted(plan["compacted_op_ids"]),
+                         sorted([ops[0].op_id, ops[1].op_id]))
+        got = materialise([Operation.from_dict(plan["operations"][0])])
+        self.assertEqual(got["r1"].digest(),
+                         materialise(ops)["r1"].digest())
+
+    def test_covered_clock_never_claims_deferred_ops(self):
+        # 0.3.0: a budgeted plan that selects a high seq while deferring
+        # a low one must not advance coverage past the deferred op, and
+        # the deferred op must be offered again next session.
+        ops = []
+        for i in range(1, 31):
+            ops.append(Operation.new(
+                f"rec-{i}", "s1", i, {"pad": "x" * 400},
+                priority=10 if i == 30 else 1))
+        self.store.apply_ops(ops)
+        plan = plan_sync(self.store, {}, budget_bytes=3000)
+        selected_seqs = {o["seq"] for o in plan["operations"]}
+        covered = plan["covered_clock"]["s1"]
+        deferred_seqs = {o.seq for o in ops} - selected_seqs
+        self.assertTrue(deferred_seqs)
+        self.assertLess(covered, min(deferred_seqs))
+        # Next session with coverage + seen exceptions re-offers deferred.
+        plan2 = plan_sync(self.store, plan["covered_clock"], 10 ** 6,
+                          seen_op_ids=[o["op_id"]
+                                       for o in plan["operations"]])
+        offered = {o["seq"] for o in plan2["operations"]}
+        self.assertTrue(deferred_seqs <= offered)
+        self.assertEqual(plan2["covered_clock"]["s1"], 30)
+
+    def test_budgeted_pull_eventually_complete_via_client(self):
+        # End-to-end: repeated small-budget pulls lose nothing; the
+        # client clock ends covering every hub op.
+        tok = self.store.add_site("clinic-1", "عيادة")
+        ops = [Operation.new(f"rec-{i % 12}", "hub-site", i,
+                             {f"f{i % 3}": i, "pad": "y" * 120})
+               for i in range(1, 121)]
+        self.store.apply_ops(ops)
+        client = JaryanClient("clinic-1", self.hub, tok)
+        for _ in range(60):
+            result = client.sync(budget_bytes=2500)
+            if result["deferred_by_hub"] == 0:
+                break
+        self.assertEqual(result["deferred_by_hub"], 0)
+        self.assertEqual(client.clock.entries.get("hub-site"), 120)
+        self.assertEqual(client.seen, {})
+
     def test_incremental_materialise_matches_replay(self):
         ops = [Operation.new(f"r{i % 7}", "s1", i, {"v": i})
                for i in range(1, 120)]

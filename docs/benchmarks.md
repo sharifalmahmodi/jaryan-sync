@@ -76,3 +76,27 @@ compaction survivor) 0 unreachable, 0 differing, 0 duplicate bytes,
 46 sessions vs legacy 10 (legacy stopped early because it had silently
 lost the rest). Rerun: `scripts/clock_coverage_benchmark.py`;
 data: `docs/clock-coverage.json`.
+
+## Identity contract (0.4.0, pre-registered)
+`POST /ops` authenticated a site token but never bound `op.site_id`
+to it. Deterministic scenarios B1–B8 were pre-registered, measured
+live on the 0.3.0 hub, then re-run as a labelled legacy reproduction
+vs the shipped 0.4.0 hub over real HTTP
+(`scripts/identity_contract_benchmark.py`,
+`docs/identity-contract.json`). Legacy: impersonating push accepted
+(`accepted=1`), victim clock poisoned to seq 9999; same-`op_id` /
+different-payload push silently `duplicates=1` (also within one
+batch); `(site_id, seq)` collision stored both ops (also within one
+batch) with `seq_index` naming only one; old token still valid after
+site re-register; malformed op dropped the connection with an
+unnamed `TypeError`; mixed valid+foreign batch wrote both ops.
+Fixed: 403 `OpIdentityError` / 409 `OpConflictError` with whole-batch
+validation before any write (zero partial writes, valid companions
+included), old token 401 after rotation (audit-logged), malformed
+op 400 `MalformedOperation` naming the missing fields, server
+healthy after. Controls held before and after: own-site push
+accepted, exact duplicate counted as duplicate, admin may push for
+another site (but admin conflicts now 409). Residual: direct
+`Store` callers without an actor are a trusted local path
+(identity-exempt, conflict-checked). Headline scheduler / delta /
+clock-coverage metrics were not re-run in 0.4.0 and are unchanged.

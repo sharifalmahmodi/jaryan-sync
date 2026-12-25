@@ -1,0 +1,272 @@
+{
+  "workload": "deterministic identity/conflict scenarios B1-B8 (pre-registered); legacy = labelled reproduction of 0.3.0 semantics matching the live 0.3.0 hub measurement, fixed = shipped 0.4.0 hub over real HTTP on localhost",
+  "legacy_0_3_0_reproduction": {
+    "B1_impersonation": {
+      "accepted": 1,
+      "duplicates": 0
+    },
+    "B1_clock_site_b": 9999,
+    "B1_victim_record_values": {
+      "v": "attacker"
+    },
+    "B2_op_id_conflict_second_push": {
+      "accepted": 0,
+      "duplicates": 1
+    },
+    "B2_stored_values": {
+      "v": 1
+    },
+    "B2b_within_batch_op_id_conflict": {
+      "accepted": 1,
+      "duplicates": 1
+    },
+    "B2b_ops_stored": 1,
+    "B3_site_seq_collision_second_push": {
+      "accepted": 1,
+      "duplicates": 0
+    },
+    "B3_ops_stored": 2,
+    "B3_seq_index_site_a_20": "seq-op-2",
+    "B3b_within_batch_site_seq_collision": {
+      "accepted": 2,
+      "duplicates": 0
+    },
+    "B3b_ops_stored": 2,
+    "B4_old_token_still_valid": true,
+    "B5_malformed": {
+      "named_400": 0,
+      "unnamed_exception": 1,
+      "exception_type": "TypeError"
+    },
+    "B6a_own_site": {
+      "accepted": 1,
+      "duplicates": 0
+    },
+    "B6b_exact_duplicate": {
+      "accepted": 0,
+      "duplicates": 1
+    },
+    "B6c_admin_foreign_site": {
+      "accepted": 1,
+      "duplicates": 0
+    },
+    "B8_admin_op_id_conflict": {
+      "accepted": 0,
+      "duplicates": 1
+    },
+    "B7_foreign_mixed_batch": {
+      "accepted": 2,
+      "duplicates": 0
+    },
+    "B7_ops_after_foreign_mixed": 2,
+    "B7_conflict_mixed_batch": {
+      "accepted": 1,
+      "duplicates": 1
+    },
+    "B7_ops_final": 4,
+    "B7_valid_companion_written": true
+  },
+  "fixed_0_4_0": {
+    "B1_impersonation": {
+      "status": 403,
+      "body": {
+        "error": "OpIdentityError",
+        "detail": "actor site 'site-a' may not push op 'evil-1' claiming site_id 'site-b'"
+      }
+    },
+    "B1_clock": {},
+    "B1_ops_stored": 0,
+    "B1_victim_record": null,
+    "B2_op_id_conflict_second_push": {
+      "status": 409,
+      "body": {
+        "error": "OpConflictError",
+        "detail": "op_id 'conflict-op' already exists with a different payload"
+      }
+    },
+    "B2_ops_stored": 1,
+    "B2_stored_values": {
+      "v": 1
+    },
+    "B2b_within_batch_op_id_conflict": {
+      "status": 409,
+      "body": {
+        "error": "OpConflictError",
+        "detail": "op_id 'wb-op' appears in the batch with different payloads"
+      }
+    },
+    "B2b_ops_stored": 0,
+    "B3_site_seq_collision_second_push": {
+      "status": 409,
+      "body": {
+        "error": "OpConflictError",
+        "detail": "(site_id='site-a', seq=20) already belongs to op_id 'seq-op-1', not 'seq-op-2'"
+      }
+    },
+    "B3_ops_stored": 1,
+    "B3b_within_batch_site_seq_collision": {
+      "status": 409,
+      "body": {
+        "error": "OpConflictError",
+        "detail": "(site_id='site-a', seq=21) is claimed by both op_id 'wb-seq-1' and 'wb-seq-2' in the batch"
+      }
+    },
+    "B3b_ops_stored": 0,
+    "B4_old_token_still_valid": false,
+    "B4_old_token_http": {
+      "status": 401,
+      "body": {
+        "error": "unauthorized"
+      }
+    },
+    "B4_new_token_http": {
+      "status": 200,
+      "body": {
+        "accepted": 1,
+        "duplicates": 0
+      }
+    },
+    "B4_rotation_audit_rows": 1,
+    "B5_malformed": {
+      "status": 400,
+      "body": {
+        "error": "MalformedOperation",
+        "detail": "operations[0] missing required field(s): op_id, site_id, seq, fields"
+      }
+    },
+    "B5_health_after": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "jaryan"
+      }
+    },
+    "B5_ops_stored": 0,
+    "B6a_own_site": {
+      "status": 200,
+      "body": {
+        "accepted": 1,
+        "duplicates": 0
+      }
+    },
+    "B6b_exact_duplicate": {
+      "status": 200,
+      "body": {
+        "accepted": 0,
+        "duplicates": 1
+      }
+    },
+    "B6c_admin_foreign_site": {
+      "status": 200,
+      "body": {
+        "accepted": 1,
+        "duplicates": 0
+      }
+    },
+    "B8_admin_op_id_conflict": {
+      "status": 409,
+      "body": {
+        "error": "OpConflictError",
+        "detail": "op_id 'own-op' already exists with a different payload"
+      }
+    },
+    "B6_ops_stored": 2,
+    "B7_foreign_mixed_batch": {
+      "status": 403,
+      "body": {
+        "error": "OpIdentityError",
+        "detail": "actor site 'site-a' may not push op 'foreign-1' claiming site_id 'site-b'"
+      }
+    },
+    "B7_ops_after_foreign_mixed": 0,
+    "B7_conflict_mixed_batch": {
+      "status": 409,
+      "body": {
+        "error": "OpConflictError",
+        "detail": "op_id 'pre-op' already exists with a different payload"
+      }
+    },
+    "B7_ops_final": 1,
+    "B7_valid_companion_written": false
+  },
+  "bars": [
+    {
+      "id": "B1",
+      "bar": "impersonation accepted + clock poisoned to 9999",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B2",
+      "bar": "op_id conflict silently counted as duplicate",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B2b",
+      "bar": "within-batch op_id conflict silently swallowed",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B3",
+      "bar": "(site_id, seq) collision: both ops stored",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B3b",
+      "bar": "within-batch (site_id, seq) collision: both stored",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B4",
+      "bar": "old token valid after site re-register",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B5",
+      "bar": "malformed op: unnamed crash, no named 400",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B6a",
+      "bar": "control: own-site op accepted",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B6b",
+      "bar": "control: exact duplicate counted as duplicate",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B6c",
+      "bar": "control: admin may push for another site",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B7",
+      "bar": "refused mixed batch writes nothing (atomic)",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    },
+    {
+      "id": "B8",
+      "bar": "admin not exempt from conflict checks",
+      "tripped_on_legacy": true,
+      "holds_after_fix": true
+    }
+  ],
+  "residuals": [
+    "actor=None direct Store callers (CLI/demo/benchmarks) are a trusted local path: exempt from identity binding, NOT from conflict checks; anyone who can call the Store directly already owns the database file",
+    "admin token remains identity-exempt by design (hub operator importing on behalf of sites)",
+    "a pre-0.4.0 log already containing a (site_id, seq) collision is not repaired; exact re-push of a stored op stays idempotent, new ops at a collided seq refuse"
+  ],
+  "headline_metrics": "JARYAN scheduler / delta / clock-coverage metrics not re-run in 0.4.0 and unchanged; see docs/benchmarks.md, docs/delta-integrity.json, docs/clock-coverage.json"
+}

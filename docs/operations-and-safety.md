@@ -16,7 +16,16 @@ is versioned (`meta.schema_version`) and migrations are additive.
 
 ## Security posture
 - Tokens hashed at rest (SHA-256), shown once; roles: admin / site.
-- Audit log for site registration and op pushes; session ledger for syncs.
+- Identity contract (0.4.0): a site token may only push its own
+  site's ops (403 `OpIdentityError`); op-identity conflicts refuse
+  atomically (409 `OpConflictError`, zero partial writes);
+  re-registering a site revokes its prior tokens (rotation);
+  malformed ops return 400 naming the problem. Admin is exempt from
+  identity binding, not from conflict checks. Direct `Store`
+  callers without an actor are a trusted local path
+  (identity-exempt, conflict-checked) — protect the DB file.
+- Audit log for site registration, token rotation, op pushes and
+  refused pushes; session ledger for syncs.
 - v0.1 does **not** encrypt payloads; run behind TLS outside a LAN.
   Record-level encryption is roadmap, stated not implied.
 - No telemetry, no external calls. Data sovereignty: the operator's file.

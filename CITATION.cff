@@ -4,8 +4,8 @@ title: "Jaryan: bandwidth-budgeted offline-first record sync and the JARYAN sche
 authors:
   - family-names: "AL-MAHMODI"
     given-names: "Sharif Ahmed Mohammed Musaed"
-version: "0.2.0"
-date-released: "2026-12-20"
+version: "0.4.0"
+date-released: "2026-12-25"
 license: MIT
 abstract: >-
   Self-hosted, zero-dependency record-sync platform for clinics, schools

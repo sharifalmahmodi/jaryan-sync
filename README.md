@@ -48,6 +48,24 @@ Delivered value is measured from the data itself: an edit still current
   protocol left **6,239 ops unreachable** and **2,641/3,213 records**
   differing from the hub; the fixed protocol leaves **0 / 0** with zero
   duplicate bytes (`docs/clock-coverage.json`).
+- Identity contract (0.4.0): a site token may only push its own
+  site's ops, and op-identity conflicts refuse by name. Measured on
+  pre-registered scenarios, first live on the 0.3.0 hub: an
+  impersonating push was **accepted and poisoned the victim site's
+  clock to seq 9999**; a same-`op_id`/different-payload push was
+  silently counted as a duplicate; two `op_id`s shared one
+  `(site_id, seq)`; an old token stayed valid after site
+  re-register; a malformed op dropped the connection unnamed.
+  After: **403 `OpIdentityError`** / **409 `OpConflictError`** with
+  the whole batch validated before any write (zero partial writes),
+  old token **401** after rotation, malformed op **400** naming the
+  missing fields; own-site, exact-duplicate and admin-import
+  controls unchanged (`docs/identity-contract.json`, rerunnable
+  script). Declared residual: direct `Store` callers without an
+  actor (CLI/demo/benchmarks) are a trusted local path —
+  identity-exempt, still conflict-checked. The headline scheduler,
+  delta and clock-coverage metrics above are **unchanged and were
+  not re-run** in 0.4.0.
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 
@@ -84,7 +102,9 @@ clinic app ──► JaryanClient (offline queue, local JARYAN)
   commutative, associative, idempotent; any delivery order converges
   (property-tested with duplicates and shuffles).
 - **Auth**: per-site bearer tokens (SHA-256 hashed at rest), admin role,
-  audit log of pushes and site registrations.
+  audit log of pushes and site registrations. A site token may only
+  push its own site's ops (0.4.0 identity contract); re-registering a
+  site revokes its prior tokens.
 - **Observability**: sync-session ledger (budget, sent, deferred, value),
   `/metrics`, Arabic RTL operations console.
 - **Self-host**: one SQLite file; `docker compose up` or plain
@@ -117,6 +137,7 @@ result = client.sync(budget_bytes=64_000)   # the link we actually have
 ![Benchmark results](docs/screenshots/benchmark.png)
 ![Delta integrity benchmark output](docs/screenshots/04-delta-integrity.png)
 ![Clock coverage benchmark output](docs/screenshots/05-clock-coverage.png)
+![Identity contract benchmark output](docs/screenshots/06-identity-contract.png)
 
 ## Algorithm provenance
 

@@ -3,6 +3,30 @@
 All notable changes follow semantic versioning. Dates are release dates;
 no history is backdated.
 
+## [0.4.0] - 2026-12-25
+### Fixed
+- Identity contract: `POST /ops` authenticated a site token but never
+  bound `op.site_id` to it, so one site could push ops claiming
+  another site with arbitrary `seq` (measured live on 0.3.0:
+  impersonation accepted, victim clock poisoned to seq 9999);
+  same-`op_id`/different-payload pushes were silently counted as
+  duplicates; two `op_id`s could share one `(site_id, seq)` with
+  `seq_index` hiding one; re-registering a site left old tokens
+  valid; a malformed op dropped the connection unnamed. Now a site
+  actor may only push its own ops (`OpIdentityError`, HTTP 403),
+  conflicts refuse by name (`OpConflictError`, HTTP 409) with the
+  whole batch validated before any write (zero partial writes),
+  re-registration revokes prior tokens (rotation, audit-logged),
+  and malformed ops return HTTP 400 naming the problem. Admin is
+  exempt from identity binding, not from conflict checks; direct
+  `Store` callers without an actor remain a trusted local path
+  (identity-exempt, conflict-checked — declared residual).
+  Own-site, exact-duplicate and admin-import controls unchanged.
+  Pre-registered scenarios B1–B8, all bars tripped on legacy and
+  hold after (`docs/identity-contract.json`,
+  `scripts/identity_contract_benchmark.py`). Headline scheduler /
+  delta / clock-coverage metrics unchanged, not re-run. 29 tests.
+
 ## [0.3.0] - 2026-12-24
 ### Fixed
 - Clock coverage: budgeted pull selection is non-contiguous, but the

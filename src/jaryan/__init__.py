@@ -8,13 +8,14 @@ from .delta import (DeltaBaseMismatch, DeltaCorrupt, apply_delta,
 from .hotness import HotnessModel, featurise, train_logistic
 from .model import Operation, RecordState, VectorClock, materialise
 from .scheduler import PendingOp, Schedule, jaryan_schedule
-from .store import Store
+from .store import OpConflictError, OpIdentityError, Store
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __all__ = [
     "encode_delta", "apply_delta", "is_cosmetic_edit", "normalize_arabic",
     "DeltaBaseMismatch", "DeltaCorrupt",
     "HotnessModel", "featurise", "train_logistic",
     "Operation", "RecordState", "VectorClock", "materialise",
-    "PendingOp", "Schedule", "jaryan_schedule", "Store", "__version__",
+    "PendingOp", "Schedule", "jaryan_schedule", "Store",
+    "OpIdentityError", "OpConflictError", "__version__",
 ]

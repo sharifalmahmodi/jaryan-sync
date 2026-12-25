@@ -6,8 +6,14 @@ GET  /health                  liveness, no auth
 GET  /metrics                 JSON metrics (admin)
 GET  /console                 Arabic RTL operations console (admin token
                               via ?token= for field laptops; header preferred)
-POST /sites                   register a site (admin) -> {site_id, token}
-POST /ops                     push operations (site token)
+POST /sites                   register a site (admin) -> {site_id, token};
+                              re-registering rotates (revokes prior tokens)
+POST /ops                     push operations (site token; ops must claim
+                              the authenticated site_id -> 403
+                              OpIdentityError, conflicts -> 409
+                              OpConflictError, malformed -> 400
+                              MalformedOperation; admin exempt from
+                              identity binding, not from conflicts)
 POST /sync/plan               given peer clock + byte budget, return the
                               JARYAN-selected operations that fit the budget
                               and what was deferred and why
@@ -28,7 +34,55 @@ from urllib.parse import urlparse, parse_qs
 
 from .model import Operation, RecordState
 from .scheduler import PendingOp, jaryan_schedule
-from .store import Store
+from .store import OpConflictError, OpIdentityError, Store
+
+
+class MalformedOperation(ValueError):
+    """An op payload that cannot be parsed; message names the problem.
+
+    The hub maps it to HTTP 400 (0.4.0). Before 0.4.0 a malformed
+    op raised an unnamed TypeError inside the handler and the
+    connection dropped with no response body.
+    """
+
+
+_REQUIRED_OP_FIELDS = ("op_id", "record_id", "site_id", "seq", "fields")
+
+
+def parse_operation(raw, index: int = 0) -> Operation:
+    """Validate one wire op dict, naming any malformation (0.4.0)."""
+    where = f"operations[{index}]"
+    if not isinstance(raw, dict):
+        raise MalformedOperation(
+            f"{where} must be an object, got {type(raw).__name__}")
+    missing = [f for f in _REQUIRED_OP_FIELDS if f not in raw]
+    if missing:
+        raise MalformedOperation(
+            f"{where} missing required field(s): {', '.join(missing)}")
+    for f in ("op_id", "record_id", "site_id"):
+        if not isinstance(raw[f], str) or not raw[f]:
+            raise MalformedOperation(f"{where}.{f} must be a non-empty string")
+    if isinstance(raw["seq"], bool) or not isinstance(raw["seq"], int) \
+            or raw["seq"] < 1:
+        raise MalformedOperation(
+            f"{where}.seq must be an integer >= 1, got {raw['seq']!r}")
+    if not isinstance(raw["fields"], dict):
+        raise MalformedOperation(f"{where}.fields must be an object")
+    if "deps" in raw and (not isinstance(raw["deps"], dict) or any(
+            isinstance(v, bool) or not isinstance(v, int)
+            for v in raw["deps"].values())):
+        raise MalformedOperation(
+            f"{where}.deps must be an object of site_id -> integer seq")
+    if "priority" in raw and (isinstance(raw["priority"], bool)
+                              or not isinstance(raw["priority"], int)):
+        raise MalformedOperation(f"{where}.priority must be an integer")
+    if "created_at" in raw and (isinstance(raw["created_at"], bool)
+                                or not isinstance(raw["created_at"],
+                                                  (int, float))):
+        raise MalformedOperation(f"{where}.created_at must be a number")
+    if "deleted" in raw and not isinstance(raw["deleted"], bool):
+        raise MalformedOperation(f"{where}.deleted must be a boolean")
+    return Operation.from_dict(raw)
 
 
 def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
@@ -199,8 +253,22 @@ def make_handler(store: Store):
             return who
 
         def _body(self):
-            n = int(self.headers.get("Content-Length", 0))
+            n = max(0, int(self.headers.get("Content-Length", 0)))
             return json.loads(self.rfile.read(n) or b"{}")
+
+        def _body_or_400(self):
+            """Parsed JSON object body, or None after sending a named 400."""
+            try:
+                b = self._body()
+            except (ValueError, UnicodeDecodeError) as e:
+                self._send(400, {"error": "MalformedRequest",
+                                 "detail": f"request body is not valid JSON: {e}"})
+                return None
+            if not isinstance(b, dict):
+                self._send(400, {"error": "MalformedRequest",
+                                 "detail": "request body must be a JSON object"})
+                return None
+            return b
 
         def do_GET(self):
             path = urlparse(self.path).path
@@ -231,7 +299,13 @@ def make_handler(store: Store):
             if path == "/sites":
                 if not self._auth("admin"):
                     return
-                b = self._body()
+                b = self._body_or_400()
+                if b is None:
+                    return
+                if not isinstance(b.get("site_id"), str) or not b["site_id"]:
+                    return self._send(400, {
+                        "error": "MalformedRequest",
+                        "detail": "site_id must be a non-empty string"})
                 token = store.add_site(b["site_id"], b.get("name", b["site_id"]),
                                        b.get("kind", "clinic"))
                 return self._send(201, {"site_id": b["site_id"], "token": token})
@@ -239,16 +313,45 @@ def make_handler(store: Store):
                 who = self._auth()
                 if not who:
                     return
-                b = self._body()
-                ops = [Operation.from_dict(o) for o in b.get("operations", [])]
-                result = store.apply_ops(ops)
+                b = self._body_or_400()
+                if b is None:
+                    return
+                raw_ops = b.get("operations", [])
+                if not isinstance(raw_ops, list):
+                    return self._send(400, {
+                        "error": "MalformedOperation",
+                        "detail": "operations must be a list"})
+                try:
+                    ops = [parse_operation(o, i)
+                           for i, o in enumerate(raw_ops)]
+                except MalformedOperation as e:
+                    return self._send(400, {"error": "MalformedOperation",
+                                            "detail": str(e)})
+                try:
+                    # Identity contract (0.4.0): the authenticated
+                    # identity is the actor; a site may only push its
+                    # own ops, admin is identity-exempt, nobody is
+                    # conflict-exempt. Refusals write nothing.
+                    result = store.apply_ops(ops, actor=who)
+                except OpIdentityError as e:
+                    store.audit(who["site_id"], "ops.push_refused",
+                                f"OpIdentityError: {e}")
+                    return self._send(403, {"error": "OpIdentityError",
+                                            "detail": str(e)})
+                except OpConflictError as e:
+                    store.audit(who["site_id"], "ops.push_refused",
+                                f"OpConflictError: {e}")
+                    return self._send(409, {"error": "OpConflictError",
+                                            "detail": str(e)})
                 store.audit(who["site_id"], "ops.push", str(result))
                 return self._send(200, result)
             if path == "/sync/plan":
                 who = self._auth()
                 if not who:
                     return
-                b = self._body()
+                b = self._body_or_400()
+                if b is None:
+                    return
                 plan = plan_sync(store, b.get("clock", {}),
                                  int(b["budget_bytes"]), b.get("reedit_probs"),
                                  seen_op_ids=b.get("seen_op_ids"))

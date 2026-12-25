@@ -16,6 +16,26 @@ from .model import Operation, RecordState, canonical_json
 
 SCHEMA_VERSION = 1
 
+
+class OpIdentityError(Exception):
+    """A site actor tried to push an op claiming a different site_id.
+
+    Raised before any write (0.4.0 identity contract); the HTTP hub
+    maps it to 403. Admin actors are exempt from identity binding;
+    ``actor=None`` is the trusted local path (see Store.apply_ops).
+    """
+
+
+class OpConflictError(Exception):
+    """An op conflicts with the log or its own batch (0.4.0).
+
+    Either the same op_id carries a different canonical payload, or
+    the same (site_id, seq) is claimed by a different op_id. Raised
+    before any write, so a refused batch writes nothing; the HTTP
+    hub maps it to 409. An identical re-push is not a conflict: it
+    still counts as a duplicate.
+    """
+
 _MIGRATIONS = ["""
 CREATE TABLE IF NOT EXISTS sites(
   site_id TEXT PRIMARY KEY, name TEXT, kind TEXT, created_at REAL);
@@ -58,9 +78,19 @@ class Store:
 
     # -- sites & auth -------------------------------------------------------
     def add_site(self, site_id: str, name: str, kind: str = "clinic") -> str:
-        """Register a site and return its bearer token (shown once)."""
+        """Register a site and return its bearer token (shown once).
+
+        Re-registering an existing site ROTATES its credential
+        (0.4.0): every prior token for the site is revoked before the
+        new one is minted, and the rotation is audit-logged. Before
+        0.4.0 the old tokens stayed valid alongside the new one.
+        """
         token = secrets.token_urlsafe(32)
         with self._lock:
+            cur = self.db.execute(
+                "UPDATE tokens SET revoked=1 WHERE site_id=? AND revoked=0 "
+                "AND role='site'", (site_id,))
+            revoked = cur.rowcount
             self.db.execute(
                 "INSERT OR REPLACE INTO sites VALUES(?,?,?,?)",
                 (site_id, name, kind, time.time()))
@@ -70,6 +100,9 @@ class Store:
                  "site", time.time()))
             self.db.commit()
         self.audit("admin", "site.add", site_id)
+        if revoked:
+            self.audit("admin", "site.token_rotated",
+                       f"{site_id} revoked_prior_tokens={revoked}")
         return token
 
     def add_admin_token(self) -> str:
@@ -98,11 +131,123 @@ class Store:
                 "SELECT * FROM sites ORDER BY site_id")]
 
     # -- operations ---------------------------------------------------------
-    def apply_ops(self, ops: List[Operation]) -> Dict[str, int]:
-        """Idempotently ingest operations and rematerialise touched records."""
+    @staticmethod
+    def _actor_site(actor) -> Optional[str]:
+        """Site an actor is bound to, or None if not identity-bound.
+
+        ``actor`` may be the dict ``authenticate()`` returns, a bare
+        site_id string, ``"admin"``/``"__admin__"``, or None. Admin
+        actors and None are not identity-bound; None is the trusted
+        local path (CLI/demo/benchmarks/direct in-process callers)
+        and keeps pre-0.4.0 identity semantics — a declared residual:
+        anyone who can call the Store directly already owns the file.
+        Conflict checks apply to every actor, admin and trusted
+        included.
+        """
+        if actor is None:
+            return None
+        if isinstance(actor, dict):
+            if actor.get("role") == "admin":
+                return None
+            if not actor.get("site_id"):
+                raise OpIdentityError(
+                    "actor has no site_id and is not admin; refusing "
+                    "to treat it as identity-exempt")
+            return actor.get("site_id")
+        if actor in ("admin", "__admin__"):
+            return None
+        return str(actor)
+
+    def _validate_batch(self, ops: List[Operation], actor) -> None:
+        """Identity + conflict contract for a whole batch (0.4.0).
+
+        Runs before any write, so a refusal is atomic: zero partial
+        writes, including valid companion ops in the same batch.
+        Caller must hold the lock.
+        """
+        bound_site = self._actor_site(actor)
+        if bound_site is not None:
+            for op in ops:
+                if op.site_id != bound_site:
+                    raise OpIdentityError(
+                        f"actor site {bound_site!r} may not push op "
+                        f"{op.op_id!r} claiming site_id {op.site_id!r}")
+        payloads = [canonical_json(op.to_dict()).decode() for op in ops]
+        # Within-batch conflicts.
+        by_op_id: Dict[str, str] = {}
+        by_site_seq: Dict[Any, str] = {}
+        for op, payload in zip(ops, payloads):
+            seen_payload = by_op_id.setdefault(op.op_id, payload)
+            if seen_payload != payload:
+                raise OpConflictError(
+                    f"op_id {op.op_id!r} appears in the batch with "
+                    f"different payloads")
+            seen_op = by_site_seq.setdefault((op.site_id, op.seq), op.op_id)
+            if seen_op != op.op_id:
+                raise OpConflictError(
+                    f"(site_id={op.site_id!r}, seq={op.seq}) is claimed "
+                    f"by both op_id {seen_op!r} and {op.op_id!r} "
+                    f"in the batch")
+        if not ops:
+            return
+        # Against the stored log: same op_id, different payload.
+        existing_payload: Dict[str, str] = {}
+        op_ids = list(by_op_id)
+        for i in range(0, len(op_ids), 500):
+            chunk = op_ids[i:i + 500]
+            marks = ",".join("?" for _ in chunk)
+            for op_id, payload in self.db.execute(
+                    f"SELECT op_id, payload FROM ops WHERE op_id IN ({marks})",
+                    chunk):
+                existing_payload[op_id] = payload
+        for op, payload in zip(ops, payloads):
+            stored = existing_payload.get(op.op_id)
+            if stored is not None and stored != payload:
+                raise OpConflictError(
+                    f"op_id {op.op_id!r} already exists with a "
+                    f"different payload")
+        # Against the stored log: same (site_id, seq), different op_id.
+        # An exact duplicate of a stored op is exempt from this check
+        # so re-pushing stays idempotent even over a pre-0.4.0 log
+        # that already contains a collision.
+        ops_by_site: Dict[str, list] = {}
+        for op in ops:
+            ops_by_site.setdefault(op.site_id, []).append(op)
+        for site_id, site_ops in ops_by_site.items():
+            stored_seq: Dict[int, set] = {}
+            for seq, op_id in self.db.execute(
+                    "SELECT seq, op_id FROM ops WHERE site_id=?",
+                    (site_id,)):
+                stored_seq.setdefault(seq, set()).add(op_id)
+            for op in site_ops:
+                if existing_payload.get(op.op_id) == by_op_id[op.op_id]:
+                    continue  # exact duplicate: idempotent re-push
+                others = stored_seq.get(op.seq, set()) - {op.op_id}
+                if others:
+                    raise OpConflictError(
+                        f"(site_id={op.site_id!r}, seq={op.seq}) already "
+                        f"belongs to op_id {sorted(others)[0]!r}, "
+                        f"not {op.op_id!r}")
+
+    def apply_ops(self, ops: List[Operation], actor=None) -> Dict[str, int]:
+        """Idempotently ingest operations and rematerialise touched records.
+
+        Identity contract (0.4.0): when ``actor`` is a site (dict from
+        ``authenticate()`` or bare site_id), every op's site_id must
+        equal it or OpIdentityError is raised with zero writes. Admin
+        actors are exempt from identity binding but not from the
+        conflict contract (OpConflictError: same op_id with a
+        different canonical payload, or same (site_id, seq) with a
+        different op_id, against the log or within the batch —
+        validated for the whole batch before any write). Identical
+        re-pushes still count as duplicates. ``actor=None`` is the
+        trusted local path used by the CLI, demo and benchmarks; it
+        skips identity binding (declared residual) but not conflicts.
+        """
         accepted = duplicates = 0
         touched = set()
         with self._lock:
+            self._validate_batch(ops, actor)
             for op in ops:
                 cur = self.db.execute(
                     "INSERT OR IGNORE INTO ops VALUES(?,?,?,?,?,?,?,?)",

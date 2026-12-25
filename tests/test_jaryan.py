@@ -4,6 +4,7 @@ import random
 import sys
 import threading
 import unittest
+import urllib.error
 import urllib.request
 import os
 
@@ -16,7 +17,7 @@ from jaryan.hotness import auc, featurise, train_logistic
 from jaryan.model import Operation, materialise
 from jaryan.scheduler import PendingOp, exact_knapsack, jaryan_schedule
 from jaryan.server import plan_sync, serve
-from jaryan.store import Store
+from jaryan.store import OpConflictError, OpIdentityError, Store
 
 
 class TestMerge(unittest.TestCase):
@@ -252,6 +253,139 @@ class TestStoreAndApi(unittest.TestCase):
         for rid, state in replay.items():
             self.assertEqual(self.store.get_record(rid)["digest"],
                              state.digest())
+
+
+class TestIdentityContract(unittest.TestCase):
+    """0.4.0: site tokens push only their own ops; conflicts refuse
+    by name, atomically; re-registering a site rotates its token."""
+
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.admin = self.store.add_admin_token()
+        self.tok_a = self.store.add_site("site-a", "A")
+        self.store.add_site("site-b", "B")
+        self.httpd = serve(self.store, "127.0.0.1", 0)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.hub = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self):
+        self.httpd.shutdown()
+
+    def _push(self, token, ops):
+        body = {"operations": [o.to_dict() if hasattr(o, "to_dict") else o
+                               for o in ops]}
+        req = urllib.request.Request(
+            self.hub + "/ops", method="POST",
+            data=json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {token}",
+                     "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    @staticmethod
+    def _op(op_id, record, site, seq, fields):
+        return Operation(op_id=op_id, record_id=record, site_id=site,
+                         seq=seq, fields=fields, created_at=1700000000.0)
+
+    def test_impersonation_refused_403_zero_writes(self):
+        status, body = self._push(self.tok_a, [
+            self._op("evil-1", "victim-rec", "site-b", 9999,
+                     {"v": "attacker"})])
+        self.assertEqual(status, 403)
+        self.assertEqual(body["error"], "OpIdentityError")
+        self.assertEqual(self.store.metrics()["operations"], 0)
+        self.assertNotIn("site-b", self.store.clock())
+        self.assertIsNone(self.store.get_record("victim-rec"))
+
+    def test_identity_refusal_atomic_for_mixed_batch(self):
+        with self.assertRaises(OpIdentityError):
+            self.store.apply_ops([
+                self._op("valid-1", "valid-rec", "site-a", 50, {"v": 1}),
+                self._op("foreign-1", "foreign-rec", "site-b", 51, {"v": 1}),
+            ], actor="site-a")
+        self.assertEqual(self.store.metrics()["operations"], 0)
+
+    def test_op_id_conflict_refused_409_zero_writes(self):
+        self._push(self.tok_a, [
+            self._op("conflict-op", "conf-rec", "site-a", 10, {"v": 1})])
+        status, body = self._push(self.tok_a, [
+            self._op("valid-2", "valid-rec-2", "site-a", 53, {"v": 1}),
+            self._op("conflict-op", "conf-rec", "site-a", 10, {"v": 2})])
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "OpConflictError")
+        # Atomic: the valid companion op was not written either.
+        self.assertEqual(self.store.metrics()["operations"], 1)
+        self.assertIsNone(self.store.get_record("valid-rec-2"))
+        self.assertEqual(self.store.get_record("conf-rec")["values"],
+                         {"v": 1})
+
+    def test_within_batch_conflicts_refused(self):
+        with self.assertRaises(OpConflictError):
+            self.store.apply_ops([
+                self._op("wb-op", "wb-rec", "site-a", 11, {"v": 1}),
+                self._op("wb-op", "wb-rec", "site-a", 11, {"v": 2}),
+            ], actor="site-a")
+        with self.assertRaises(OpConflictError):
+            self.store.apply_ops([
+                self._op("wb-seq-1", "r1", "site-a", 21, {"v": 1}),
+                self._op("wb-seq-2", "r2", "site-a", 21, {"v": 2}),
+            ], actor="site-a")
+        self.assertEqual(self.store.metrics()["operations"], 0)
+
+    def test_site_seq_collision_refused(self):
+        self._push(self.tok_a, [
+            self._op("seq-op-1", "seq-rec-1", "site-a", 20, {"v": 1})])
+        status, body = self._push(self.tok_a, [
+            self._op("seq-op-2", "seq-rec-2", "site-a", 20, {"v": 2})])
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "OpConflictError")
+        self.assertEqual(self.store.metrics()["operations"], 1)
+
+    def test_exact_duplicate_still_counts_as_duplicate(self):
+        own = self._op("own-op", "own-rec", "site-a", 30, {"v": 1})
+        self.assertEqual(self._push(self.tok_a, [own]),
+                         (200, {"accepted": 1, "duplicates": 0}))
+        self.assertEqual(self._push(self.tok_a, [own]),
+                         (200, {"accepted": 0, "duplicates": 1}))
+
+    def test_token_rotation_revokes_old_token(self):
+        token2 = self.store.add_site("site-a", "A again")
+        self.assertIsNone(self.store.authenticate(self.tok_a))
+        self.assertIsNotNone(self.store.authenticate(token2))
+        status, _ = self._push(self.tok_a, [
+            self._op("rot-op", "rot-rec", "site-a", 1, {"v": 1})])
+        self.assertEqual(status, 401)
+        status, body = self._push(token2, [
+            self._op("rot-op", "rot-rec", "site-a", 1, {"v": 1})])
+        self.assertEqual((status, body["accepted"]), (200, 1))
+        rows = self.store.db.execute(
+            "SELECT COUNT(*) FROM audit WHERE action='site.token_rotated'"
+        ).fetchone()[0]
+        self.assertEqual(rows, 1)
+
+    def test_admin_exempt_identity_but_not_conflict(self):
+        status, body = self._push(self.admin, [
+            self._op("admin-op", "admin-rec", "site-b", 40, {"v": 1})])
+        self.assertEqual((status, body["accepted"]), (200, 1))
+        status, body = self._push(self.admin, [
+            self._op("admin-op", "admin-rec", "site-b", 40, {"v": 99})])
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "OpConflictError")
+        self.assertEqual(self.store.metrics()["operations"], 1)
+
+    def test_malformed_op_named_400_no_crash(self):
+        status, body = self._push(self.tok_a, [{"record_id": "r"}])
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "MalformedOperation")
+        for field in ("op_id", "site_id", "seq", "fields"):
+            self.assertIn(field, body["detail"])
+        self.assertEqual(self.store.metrics()["operations"], 0)
+        with urllib.request.urlopen(self.hub + "/health", timeout=5) as r:
+            self.assertEqual(r.status, 200)
 
 
 if __name__ == "__main__":

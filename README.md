@@ -66,6 +66,16 @@ Delivered value is measured from the data itself: an edit still current
   identity-exempt, still conflict-checked. The headline scheduler,
   delta and clock-coverage metrics above are **unchanged and were
   not re-run** in 0.4.0.
+- Tombstone register (0.5.0): deletion was a one-way latch — a record
+  deleted then recreated by a later write stayed **deleted forever**,
+  and an older delete arriving after a newer write still killed it
+  (measured live on 0.4.0; compaction also propagated a superseded
+  delete via `any(group)`). Deletion is now an LWW register like
+  every field: every op votes at its stamp, maximum stamp wins, so
+  recreate resurrects in every delivery order and latest-delete
+  still deletes (`docs/tombstone-register.json`, rerunnable script).
+  The headline scheduler, delta, clock-coverage and identity metrics
+  above are **unchanged and were not re-run** in 0.5.0.
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 
@@ -138,6 +148,7 @@ result = client.sync(budget_bytes=64_000)   # the link we actually have
 ![Delta integrity benchmark output](docs/screenshots/04-delta-integrity.png)
 ![Clock coverage benchmark output](docs/screenshots/05-clock-coverage.png)
 ![Identity contract benchmark output](docs/screenshots/06-identity-contract.png)
+![Tombstone register benchmark output](docs/screenshots/07-tombstone-register.png)
 
 ## Algorithm provenance
 

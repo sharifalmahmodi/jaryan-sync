@@ -3,6 +3,25 @@
 All notable changes follow semantic versioning. Dates are release dates;
 no history is backdated.
 
+## [0.5.0] - 2026-12-26
+### Fixed
+- Tombstone register: deletion was a one-way latch — only
+  `deleted=True` ops touched the `__deleted__` register and
+  `deleted` was never unset, so a record deleted then recreated by a
+  later write stayed deleted forever, and an older/concurrent delete
+  arriving after a newer write still killed the record; `plan_sync`
+  compaction compounded it with `deleted=any(group)` on the survivor
+  (all measured live on unmodified 0.4.0). Deletion is now an LWW
+  register like every field: every op votes `deleted=op.deleted` at
+  its stamp, maximum stamp wins, and the compaction survivor carries
+  the max-stamp op's value. Delete-then-recreate ends
+  `deleted=False` with the new values in every delivery order;
+  latest-delete still deletes; concurrent delete-vs-write is decided
+  by the total stamp order (declared). Pre-registered bars B1-B5
+  (`docs/tombstone-register.json`,
+  `scripts/tombstone_benchmark.py`). Headline scheduler / delta /
+  clock-coverage / identity metrics unchanged, not re-run. 32 tests.
+
 ## [0.4.0] - 2026-12-25
 ### Fixed
 - Identity contract: `POST /ops` authenticated a site token but never

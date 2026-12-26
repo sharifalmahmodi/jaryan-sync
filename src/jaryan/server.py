@@ -127,7 +127,10 @@ def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
             fields.update(op.fields)
         clone = Operation.from_dict(survivor.to_dict())
         clone.fields = fields
-        clone.deleted = any(op.deleted for op in group)
+        # Tombstone register (0.5.0): the survivor carries the
+        # max-stamp op's deleted value, not any(group) — a superseded
+        # delete must not kill a later recreate in the same group.
+        clone.deleted = survivor.deleted
         merged[survivor.op_id] = clone
         compacted_of[survivor.op_id] = [op.op_id for op in ordered[:-1]]
     # causal deps among pending ops: previous op of same site+record chain

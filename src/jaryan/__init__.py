@@ -10,7 +10,7 @@ from .model import Operation, RecordState, VectorClock, materialise
 from .scheduler import PendingOp, Schedule, jaryan_schedule
 from .store import OpConflictError, OpIdentityError, Store
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = [
     "encode_delta", "apply_delta", "is_cosmetic_edit", "normalize_arabic",
     "DeltaBaseMismatch", "DeltaCorrupt",

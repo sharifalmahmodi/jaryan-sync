@@ -131,12 +131,24 @@ class RecordState:
         """Apply one operation; returns True if visible state changed."""
         changed = False
         stamp = self._stamp(op)
-        if op.deleted:
-            cur = self.fields.get("__deleted__")
-            if cur is None or stamp > cur.stamp:
-                self.fields["__deleted__"] = FieldState(True, stamp, op.op_id)
-                self.deleted = True
+        # Tombstone register (0.5.0): deletion is an LWW field like any
+        # other — every op votes deleted=op.deleted at its stamp and
+        # the maximum stamp wins. Before 0.5.0 only deleted=True ops
+        # touched the register and self.deleted was a one-way latch:
+        # a record deleted then recreated by a later write stayed
+        # deleted forever, and an older delete arriving after a newer
+        # write still killed the record (measured live on 0.4.0,
+        # docs/tombstone-register.json). A write that causally follows
+        # a delete therefore resurrects the record; a concurrent
+        # delete-vs-write is decided by the same total stamp order as
+        # every field, so all delivery orders converge.
+        cur = self.fields.get("__deleted__")
+        if cur is None or stamp > cur.stamp:
+            if cur is None or cur.value != op.deleted:
                 changed = True
+            self.fields["__deleted__"] = FieldState(op.deleted, stamp,
+                                                    op.op_id)
+            self.deleted = op.deleted
         for name, value in op.fields.items():
             cur = self.fields.get(name)
             if cur is None or stamp > cur.stamp:

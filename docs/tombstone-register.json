@@ -1,0 +1,227 @@
+{
+  "benchmark": "tombstone register (0.5.0)",
+  "method": "legacy = labelled reproduction of pre-0.5.0 latch semantics on the constructions first measured live on unmodified 0.4.0; fixed = shipped 0.5.0 model/store/plan_sync",
+  "legacy_0_4_0_reproduction": {
+    "B1_delete_then_recreate": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "d82dcb7b2e35"
+    },
+    "B2_newer_write_then_older_delete": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "d82dcb7b2e35"
+    },
+    "B2_reverse_order": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "d82dcb7b2e35"
+    },
+    "B3_delete_latest": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 1
+      },
+      "digest": "67a316293faa"
+    },
+    "B3_delete_first_arrival": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 1
+      },
+      "digest": "67a316293faa"
+    },
+    "B4_concurrent_write_then_delete": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "d82dcb7b2e35"
+    },
+    "B4_concurrent_delete_then_write": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "d82dcb7b2e35"
+    },
+    "B5_compaction_delete_recreate": [
+      {
+        "op_id": "w3",
+        "deleted": true,
+        "fields": {
+          "name": "Amina",
+          "visits": 2
+        }
+      }
+    ],
+    "B5_compaction_write_delete": [
+      {
+        "op_id": "d2",
+        "deleted": true,
+        "fields": {
+          "name": "Amina",
+          "visits": 1
+        }
+      }
+    ]
+  },
+  "fixed_0_5_0": {
+    "B1_delete_then_recreate": {
+      "deleted": false,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "3fc041f723e1"
+    },
+    "B2_newer_write_then_older_delete": {
+      "deleted": false,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "3fc041f723e1"
+    },
+    "B2_reverse_order": {
+      "deleted": false,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "3fc041f723e1"
+    },
+    "B3_delete_latest": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 1
+      },
+      "digest": "67a316293faa"
+    },
+    "B3_delete_first_arrival": {
+      "deleted": true,
+      "values": {
+        "name": "Amina",
+        "visits": 1
+      },
+      "digest": "67a316293faa"
+    },
+    "B4_concurrent_write_then_delete": {
+      "deleted": false,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "3fc041f723e1"
+    },
+    "B4_concurrent_delete_then_write": {
+      "deleted": false,
+      "values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "digest": "3fc041f723e1"
+    },
+    "B5_compaction_delete_recreate": [
+      {
+        "op_id": "w3",
+        "deleted": false,
+        "fields": {
+          "name": "Amina",
+          "visits": 2
+        }
+      }
+    ],
+    "B5_compaction_write_delete": [
+      {
+        "op_id": "d2",
+        "deleted": true,
+        "fields": {
+          "name": "Amina",
+          "visits": 1
+        }
+      }
+    ]
+  },
+  "bars": {
+    "B1_recreate_resurrects": {
+      "legacy_deleted": true,
+      "fixed_deleted": false,
+      "fixed_values": {
+        "name": "Amina",
+        "visits": 2
+      },
+      "pass": true
+    },
+    "B2_older_delete_cannot_kill_newer_write": {
+      "legacy_deleted": true,
+      "fixed_deleted": false,
+      "orders_agree": true,
+      "pass": true
+    },
+    "B3_latest_delete_still_deletes": {
+      "fixed_deleted": true,
+      "orders_agree": true,
+      "pass": true
+    },
+    "B4_concurrent_deterministic": {
+      "legacy_deleted": true,
+      "fixed_deleted": false,
+      "orders_agree": true,
+      "pass": true
+    },
+    "B5_compaction_survivor": {
+      "legacy_delete_recreate": [
+        {
+          "op_id": "w3",
+          "deleted": true,
+          "fields": {
+            "name": "Amina",
+            "visits": 2
+          }
+        }
+      ],
+      "fixed_delete_recreate": [
+        {
+          "op_id": "w3",
+          "deleted": false,
+          "fields": {
+            "name": "Amina",
+            "visits": 2
+          }
+        }
+      ],
+      "fixed_write_delete": [
+        {
+          "op_id": "d2",
+          "deleted": true,
+          "fields": {
+            "name": "Amina",
+            "visits": 1
+          }
+        }
+      ],
+      "pass": true
+    }
+  },
+  "residuals": [
+    "a write that causally follows a delete resurrects the record by design (recreate); apps that must never resurrect should mint a new record_id",
+    "concurrent delete-vs-write is decided by the total stamp order (causal depth, site_id, op_id), not by wall clock; the losing side's fields still merge per-field",
+    "values() still returns merged fields for a deleted record (digest covers them); callers must honour the deleted flag"
+  ],
+  "headline_metrics": "JARYAN scheduler / delta / clock-coverage / identity metrics not re-run in 0.5.0 and unchanged; see docs/benchmarks.md, docs/delta-integrity.json, docs/clock-coverage.json, docs/identity-contract.json"
+}

@@ -388,5 +388,52 @@ class TestIdentityContract(unittest.TestCase):
             self.assertEqual(r.status, 200)
 
 
+class TestTombstoneRegister(unittest.TestCase):
+    """0.5.0: deletion is an LWW register, not a one-way latch."""
+
+    def _op(self, op_id, seq, fields, deleted=False, site="clinic-a",
+            deps=None):
+        return Operation(op_id=op_id, record_id="rec-1", site_id=site,
+                         seq=seq, fields=fields, deps=deps or {},
+                         priority=5, created_at=1700000000.0 + seq,
+                         deleted=deleted)
+
+    def test_delete_then_recreate_resurrects(self):
+        ops = [self._op("w1", 1, {"visits": 1}),
+               self._op("d2", 2, {}, deleted=True, deps={"clinic-a": 1}),
+               self._op("w3", 3, {"visits": 2}, deps={"clinic-a": 2})]
+        for perm in itertools.permutations(ops):
+            st = materialise(list(perm))["rec-1"]
+            self.assertFalse(st.deleted)
+            self.assertEqual(st.values(), {"visits": 2})
+
+    def test_latest_delete_still_deletes_any_order(self):
+        ops = [self._op("w1", 1, {"visits": 1}),
+               self._op("d2", 2, {}, deleted=True, deps={"clinic-a": 1})]
+        digests = set()
+        for perm in itertools.permutations(ops):
+            st = materialise(list(perm))["rec-1"]
+            self.assertTrue(st.deleted)
+            digests.add(st.digest())
+        self.assertEqual(len(digests), 1)
+
+    def test_compaction_survivor_carries_max_stamp_deleted(self):
+        store = Store(":memory:")
+        store.apply_ops([self._op("w1", 1, {"visits": 1}),
+                         self._op("d2", 2, {}, deleted=True,
+                                  deps={"clinic-a": 1}),
+                         self._op("w3", 3, {"visits": 2},
+                                  deps={"clinic-a": 2})])
+        plan = plan_sync(store, {}, 10 ** 9)
+        self.assertEqual(len(plan["operations"]), 1)
+        self.assertFalse(plan["operations"][0]["deleted"])
+        store2 = Store(":memory:")
+        store2.apply_ops([self._op("w1", 1, {"visits": 1}),
+                          self._op("d2", 2, {}, deleted=True,
+                                   deps={"clinic-a": 1})])
+        plan2 = plan_sync(store2, {}, 10 ** 9)
+        self.assertTrue(plan2["operations"][0]["deleted"])
+
+
 if __name__ == "__main__":
     unittest.main()
